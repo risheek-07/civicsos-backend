@@ -35,13 +35,13 @@ function getLiveAiUrl() {
 
 function fallbackAnalyse(files, context = {}, fallbackReason = "") {
     const names = (files || []).map(f => f.originalname || path.basename(f.path || "")).join(" ");
-    const text = `${context.notes || ""} ${names}`.toLowerCase();
+    const text = `${context.notes || ""} ${context.category || ""} ${context.type || ""} ${names}`.toLowerCase();
     const count = Math.max(1, (files || []).length);
     const totalKB = Math.round((files || []).reduce((sum, f) => sum + (f.size || 0), 0) / 1024);
 
     const rules = [
         {
-            pattern: /fire|smoke|burn|flame|gas|cylinder|lpg/,
+            pattern: /\b(fire|smoke|burn|flame|gas|cylinder|lpg)\b/,
             category: "fire",
             confidence: 0.92,
             severity: "Critical",
@@ -50,7 +50,7 @@ function fallbackAnalyse(files, context = {}, fallbackReason = "") {
                 "Forensic Scene Assessment: Visible thermal hazard, active smoke plume, or combustible gas risk identified in submitted street imagery. High probability of rapid spread to adjacent structures or vehicles; immediate Fire & Emergency Services dispatch and 50m perimeter evacuation recommended."
         },
         {
-            pattern: /accident|injur|bleed|crash|unconscious|medical|collision/,
+            pattern: /\b(accident|injur\w*|bleed\w*|crash\w*|unconscious|medical|collision\w*)\b/,
             category: "accident",
             confidence: 0.90,
             severity: "Critical",
@@ -59,7 +59,7 @@ function fallbackAnalyse(files, context = {}, fallbackReason = "") {
                 "Forensic Scene Assessment: Vehicular collision or roadside medical trauma detected across submitted angles. Lane obstruction and occupant injury risk require immediate ambulance dispatch and traffic police barricade."
         },
         {
-            pattern: /wire|spark|transformer|electric|shock|pole|cable|live/,
+            pattern: /\b(wire\w*|spark\w*|transformer\w*|electric\w*|shock\w*|pole\w*|cable\w*|live|power|short.?circuit|bescom)\b/,
             category: "electrical",
             confidence: 0.91,
             severity: "Critical",
@@ -68,7 +68,7 @@ function fallbackAnalyse(files, context = {}, fallbackReason = "") {
                 "Forensic Scene Assessment: Exposed overhead conductor, damaged feeder pole, or arcing transformer hardware observed in public right-of-way. Severe electrocution hazard for pedestrians and two-wheelers; immediate BESCOM feeder isolation and line crew intervention required."
         },
         {
-            pattern: /sewage|manhole|drain|pipe|burst|leak|water|flood|waterlog/,
+            pattern: /\b(sewage|manhole\w*|drain\w*|pipe\w*|burst\w*|leak\w*|water\w*|flood\w*|waterlog\w*|bwssb)\b/,
             category: "water",
             confidence: 0.89,
             severity: "High",
@@ -77,27 +77,45 @@ function fallbackAnalyse(files, context = {}, fallbackReason = "") {
                 "Forensic Scene Assessment: Pressurized water main leakage, open manhole cover, or surface sewerage overflow detected on carriageway. Creates hydroplaning and contamination hazards; BWSSB valve shutoff and stormwater drain clearance required."
         },
         {
-            pattern: /pothole|road|asphalt|crater|damage|crack|tree|collapse|wall|debris|garbage|trash|dump/,
+            pattern: /\b(pothole\w*|road\w*|asphalt|crater\w*|tree\w*|branch\w*|collapse\w*|wall\w*|debris)\b/,
             category: "fallen_tree",
             confidence: 0.88,
             severity: "High",
             departments: ["BBMP"],
             summary:
-                "Forensic Scene Assessment: Severe asphalt carriageway deterioration, deep surface pothole cratering, or physical roadway obstruction detected in uploaded street photography. Poses immediate wheel-impact and skidding risk for two-wheelers and commuters; BBMP ward engineering cold-mix patching and barricading recommended."
+                "Forensic Scene Assessment: Severe asphalt carriageway deterioration, deep surface pothole cratering, or physical roadway/tree obstruction detected in uploaded street photography. Poses immediate wheel-impact and skidding risk for two-wheelers and commuters; BBMP ward engineering patching and barricading recommended."
+        },
+        {
+            pattern: /\b(garbage|waste|trash|dump\w*|sanitation|smell|stink|litter)\b/,
+            category: "other",
+            confidence: 0.86,
+            severity: "Medium",
+            departments: ["BBMP"],
+            summary:
+                "Forensic Scene Assessment: Accumulated municipal waste or sanitation blackspot observed in public space. Poses hygiene, vector, and drainage block risks; BBMP solid waste clearance and sanitization recommended."
         }
     ];
 
-    const matched = rules.find(r => r.pattern.test(text)) || rules[4];
+    const matched = rules.find(r => r.pattern.test(text));
+    const finalResult = matched || {
+        category: "other",
+        confidence: 0.80,
+        severity: "Medium",
+        departments: ["BBMP"],
+        summary:
+            "Forensic Scene Assessment: Civic infrastructure or public-space issue logged from submitted visual evidence for municipal review and ward-level triage."
+    };
+
     const angleNote = `Multi-angle inspection fused ${count} photo${count > 1 ? "s" : ""} (${totalKB} KB visual evidence).`;
     const citizenContext = context.notes ? ` Corroborated with citizen observation: "${context.notes}".` : "";
 
     return {
         used: true,
-        category: matched.category,
-        confidence: matched.confidence,
-        severity: matched.severity,
-        departments: matched.departments,
-        summary: `${matched.summary} ${angleNote}${citizenContext}`,
+        category: finalResult.category,
+        confidence: finalResult.confidence,
+        severity: finalResult.severity,
+        departments: finalResult.departments,
+        summary: `${finalResult.summary} ${angleNote}${citizenContext}`,
         analysedAt: new Date(),
         error: fallbackReason
     };
