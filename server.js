@@ -1,28 +1,5 @@
 // ========================================
 // CIVICSOS - BACKEND SERVER (Node.js + Express + MongoDB Atlas + Supabase)
-//
-// Accounts:
-//   POST  /api/auth/civilian                { name, email?, phone?, password }
-//   POST  /api/auth/authority               { department, authorityId?, email?, password? } -> token
-//
-// Citizen / Public API:
-//   GET   /api/health
-//   POST  /api/analyze                      AI preview: photos[] (+ optional notes)
-//   POST  /api/reports                      Submit report: photos[] (1..5), GPS or manual location, reporter details
-//   GET   /api/reports/:trackingCode        Track single report
-//   GET   /api/public/reports               Public live board (all reports with images, location, status)
-//
-// 4 Separate Authority Dashboards API (BBMP, BESCOM, BWSSB, Fire Department):
-//   GET   /api/admin/reports                Ranked priority list (?department=bbmp|bescom|bwssb|fire&view=open)
-//   GET   /api/admin/reports/:id            Full report details
-//   PATCH /api/admin/reports/:id/status     Unified status updater (front-end dropdown compatible)
-//   PATCH /api/admin/reports/:id/acknowledge
-//   PATCH /api/admin/reports/:id/assign     { assignedTo }
-//   PATCH /api/admin/reports/:id/progress   { note }
-//   PATCH /api/admin/reports/:id/verify     { category }
-//   PATCH /api/admin/reports/:id/duplicate  { isDuplicate }
-//   PATCH /api/admin/reports/:id/reject     { reason }
-//   POST  /api/admin/reports/:id/resolve    form-data: proof (image), note
 // ========================================
 
 require("dotenv").config();
@@ -191,7 +168,6 @@ function citizenView(req, r) {
     };
 }
 
-// Public Track Section view: images, location, status, AI summary (no phone/email)
 function publicView(req, r) {
     const view = citizenView(req, r);
     delete view.name;
@@ -199,7 +175,6 @@ function publicView(req, r) {
     return view;
 }
 
-// Authority Dashboard view: includes reporter name, phone, email, priority rank details
 function adminView(req, r) {
     return {
         ...citizenView(req, r),
@@ -336,7 +311,6 @@ app.post("/api/auth/authority", asyncHandler(async (req, res) => {
 
     if (!department) throw new HttpError(400, "Unknown department.");
 
-    // Support both frontend demo email logins AND official authority ID logins
     if (!authorityId && email && DEMO_AUTHORITY_EMAILS[email]) {
         const demo = DEMO_AUTHORITY_EMAILS[email];
         if (demo.dept !== department) {
@@ -389,7 +363,6 @@ app.get("/api/health", (req, res) => {
     });
 });
 
-// AI preview before submitting (supports multiple photos + optional note)
 app.post("/api/analyze", upload.array("photos", MAX_PHOTOS), asyncHandler(async (req, res) => {
     const files = uploadedFiles(req);
     if (!files.length) throw new HttpError(400, "Please upload at least one photo.");
@@ -413,14 +386,12 @@ app.post("/api/analyze", upload.array("photos", MAX_PHOTOS), asyncHandler(async 
     }
 }));
 
-// Public Track Section: returns all reported incidents to date with photos, location, and live status
 app.get("/api/public/reports", asyncHandler(async (req, res) => {
     const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 100));
     const reports = await Report.find({}).sort({ createdAt: -1 }).limit(limit);
     res.json({ success: true, reports: reports.map(r => publicView(req, r)) });
 }));
 
-// Submit new emergency report (multi-photo + GPS/manual location + post-upload reporter details)
 app.post("/api/reports", upload.fields([
     { name: "photos", maxCount: MAX_PHOTOS },
     { name: "photo", maxCount: 1 }
@@ -430,7 +401,6 @@ app.post("/api/reports", upload.fields([
 
     if (!files.length) throw new HttpError(400, "Please upload at least one incident photo.");
 
-    // Reporter details (Section 3 of frontend)
     const name = cleanText(body.name, 100);
     const phone = cleanText(body.phone, 20);
     const email = cleanText(body.email, 200);
@@ -443,7 +413,6 @@ app.post("/api/reports", upload.fields([
         throw new HttpError(400, "Please enter a valid email address.");
     }
 
-    // Location choice: GPS current location OR manual address
     const latitude = parseCoordinate(body.latitude, -90, 90, "Latitude");
     const longitude = parseCoordinate(body.longitude, -180, 180, "Longitude");
 
@@ -468,13 +437,12 @@ app.post("/api/reports", upload.fields([
         throw new HttpError(400, "Please fetch your GPS location or enter area, street, and pincode.");
     }
 
-    // Upload photos to Supabase Storage if configured; otherwise keep local /uploads path
     const storedPaths = [];
     for (const file of files) {
         const supaUrl = await supabaseService.uploadIncidentPhoto(file.path, file.mimetype, "incidents");
         if (supaUrl) {
             storedPaths.push(supaUrl);
-            fs.promises.unlink(file.path).catch(() => {}); // clean local temp file once in Supabase
+            fs.promises.unlink(file.path).catch(() => {});
         } else {
             storedPaths.push(`/uploads/${file.filename}`);
         }
@@ -493,7 +461,7 @@ app.post("/api/reports", upload.fields([
         imagePath: storedPaths[0],
         imagePaths: storedPaths,
         description: cleanText(body.description, 2000),
-        notes: cleanText(body.notes, 2000), // optional manual note
+        notes: cleanText(body.notes, 2000),
         feedback: cleanText(body.feedback, 2000),
         locationMode,
         area,
@@ -503,7 +471,6 @@ app.post("/api/reports", upload.fields([
         location: location || `GPS (${latitude}, ${longitude})`,
         latitude,
         longitude,
-        // Emergency type is no longer entered manually — AI classifies automatically
         userReported: { emergencyType: "", injuries, roadBlocked }
     });
 
@@ -530,8 +497,6 @@ app.get("/api/reports/:trackingCode", asyncHandler(async (req, res) => {
 const admin = express.Router();
 admin.use(requireAdmin);
 
-// Priority list for each of the 4 departments:
-// ?department=bbmp | bescom | bwssb | fire | all
 admin.get("/reports", asyncHandler(async (req, res) => {
     const view = req.query.view || "open";
     const filter = {};
@@ -585,7 +550,6 @@ admin.get("/reports/:id", asyncHandler(async (req, res) => {
     res.json({ success: true, report: adminView(req, report) });
 }));
 
-// Unified status update endpoint matching frontend status selector
 admin.patch("/reports/:id/status", asyncHandler(async (req, res) => {
     const report = await loadReport(req.params.id);
     const nextStatus = cleanText(req.body.status, 40);
@@ -762,12 +726,21 @@ admin.post("/reports/:id/resolve", upload.single("proof"), asyncHandler(async (r
 app.use("/api/admin", admin);
 
 // ========================================
-// ERRORS
+// ERRORS & FRONTEND STATIC SERVING
 // ========================================
 
 app.use("/api", (req, res) => {
     res.status(404).json({ success: false, message: "API route not found." });
 });
+
+// Serve built React frontend from ./public
+const FRONTEND_DIR = path.join(__dirname, "public");
+if (fs.existsSync(FRONTEND_DIR)) {
+    app.use(express.static(FRONTEND_DIR));
+    app.get("*", (req, res) => {
+        res.sendFile(path.join(FRONTEND_DIR, "index.html"));
+    });
+}
 
 app.use((error, req, res, next) => {
     removeUploadedFiles(req);
